@@ -306,9 +306,7 @@ exports.apply = function apply (ctx, config) {
         if (typeof next.vision === 'boolean') m.vision = next.vision
         if (typeof next.mtp === 'boolean') m.mtp = next.mtp
         if (Array.isArray(next.extraArgs)) m.extraArgs = next.extraArgs.map(String)
-        writeProfileContextWindow(state.currentId, m.ctxSize)
       }
-      if (!writeModelBlock()) return { ok: false, error: 'écriture de cordis.patch.yml impossible' }
     }
     stopServer()
     await waitPortFree()
@@ -316,6 +314,15 @@ exports.apply = function apply (ctx, config) {
     state.inFlight = false
     if (!startServer()) return { ok: false, error: 'lancement impossible (voir auto-start.log)' }
     const ready = await waitReady()
+    // Persister + synchroniser SEULEMENT après un redémarrage réussi : écrire
+    // AVANT déclenche un rechargement du plugin (le patch de bundle change), qui
+    // relance un second llama-server pendant que le premier charge encore → deux
+    // poids en VRAM → ErrorOutOfDeviceMemory. L'écriture APRÈS évite la course.
+    if (ready) {
+      const m = cur()
+      if (m) writeProfileContextWindow(state.currentId, m.ctxSize)
+      writeModelBlock()
+    }
     return { ok: true, running: true, ready, pid: state.child ? state.child.pid : null, config: publicConfig() }
   }
 

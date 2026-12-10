@@ -14,15 +14,13 @@
         # http://127.0.0.1:<port>/dsh-local-llm/panel).
         panelPort: 8792
         # >>> BLOC MODELES
-        # Configuration du serveur pour CHAQUE modèle. La clé de chaque entrée est
-        # l'identifiant du modèle (celui de la ligne `llm-pi-ai` du profil).
         currentModel: 'qwen4-35b-a3b'
         models:
           qwen4-35b-a3b:
             modelPath: 'C:\Users\Ewen\Documents\deepseek-harness\default-workspace\models\Qwen4-35B-A3B-GGUF\UD-IQ3_XXS\Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf'
-            ctxSize: 262144
-            cacheTypeK: 'q8_0'
-            cacheTypeV: 'q8_0'
+            ctxSize: 524288
+            cacheTypeK: 'q4_0'
+            cacheTypeV: 'q4_0'
             mmprojPath: 'C:\Users\Ewen\Documents\deepseek-harness\default-workspace\models\Qwen4-35B-A3B-GGUF\mmproj-F16.gguf'
             mtp: false
             extraArgs: ['--load-mode', 'mmap', '--lazy-mode', 'on', '-ot', 'per_layer_token_embd=CPU']
