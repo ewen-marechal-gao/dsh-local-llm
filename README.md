@@ -84,6 +84,7 @@ La **clé** de chaque entrée de `models` est l'identifiant du modèle (celui de
 | `currentModel` | Modèle servi au démarrage |
 | `models.<id>.modelPath` | Chemin du GGUF (modèles scindés : pointer le `-00001-of-00002`) |
 | `models.<id>.ctxSize` | Taille du contexte (puissance de 2, 65 536 → 1 048 576) |
+| `models.<id>.maxTokens` | Limite de sortie par réponse (puissance de 2, 4 096 → 131 072) |
 | `models.<id>.cacheTypeK/V` | Quantification du cache KV (`q8_0`, `q4_0`, …) |
 | `models.<id>.mmprojPath` | Projecteur multimodal (vide = texte seul) |
 | `models.<id>.mtp` | Multi-Token Prediction (décodage spéculatif) |

@@ -32,6 +32,7 @@ exports.name = 'local-llm'
 
 const CTX_CHOICES = [65536, 131072, 262144, 524288, 1048576]
 const KV_CHOICES = ['q8_0', 'q6_K', 'q5_0', 'q4_0', 'q3_K', 'q2_K']
+const MAX_TOKENS_CHOICES = [4096, 8192, 16384, 32768, 65536, 131072]
 
 /** Lecture défensive : valeur brute ou référence `.get()` (pas de schéma Schemastery). */
 function cfg (value, fallback) {
@@ -73,6 +74,7 @@ exports.apply = function apply (ctx, config) {
     models[id] = {
       modelPath: resolvePath(cfg(mm.modelPath, ''), join(__dirname, '..')),
       ctxSize: num(cfg(mm.ctxSize, 524288), 524288),
+      maxTokens: num(cfg(mm.maxTokens, 16384), 16384),
       cacheTypeK: String(cfg(mm.cacheTypeK, 'q4_0')),
       cacheTypeV: String(cfg(mm.cacheTypeV, 'q4_0')),
       fullMmproj,
@@ -227,8 +229,8 @@ exports.apply = function apply (ctx, config) {
     return out
   }
 
-  /** Synchronise `contextWindow` d'un modèle dans le profil DSH. */
-  function writeProfileContextWindow (id, ctxSize) {
+  /** Synchronise un champ numérique (`contextWindow`, `maxTokens`, …) d'un modèle dans le profil DSH. */
+  function writeProfileField (id, field, value) {
     let text
     try { text = readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8') } catch { return false }
     const lines = text.split(/\r?\n/)
@@ -237,17 +239,18 @@ exports.apply = function apply (ctx, config) {
     let end = lines.length
     for (let i = start + 1; i < lines.length; i++) { if (/^(- id:|- insert:)/.test(lines[i])) { end = i; break } }
     const idRe = new RegExp('^\\s*- id: ' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$')
+    const fieldRe = new RegExp('^(\\s*)' + field + ':\\s*\\d+\\s*$')
 
     for (let i = start; i < end; i++) {
       if (!idRe.test(lines[i])) continue
       const indent = (lines[i].match(/^\s*/) || [''])[0]
-      // 1. remplacer un contextWindow existant
+      // 1. remplacer un champ existant
       for (let j = i + 1; j < end; j++) {
         if (lines[j].startsWith(indent + '- id:')) break
-        const m = lines[j].match(/^(\s*)contextWindow:\s*\d+\s*$/)
+        const m = lines[j].match(fieldRe)
         if (m) {
-          lines[j] = m[1] + 'contextWindow: ' + ctxSize
-          try { writeFileSync(join(profileDir, 'cordis.patch.yml'), lines.join('\n'), 'utf8'); log('profil : contextWindow ' + id + ' -> ' + ctxSize); return true } catch (e) { log('ERREUR écriture profil : ' + e.message); return false }
+          lines[j] = m[1] + field + ': ' + value
+          try { writeFileSync(join(profileDir, 'cordis.patch.yml'), lines.join('\n'), 'utf8'); log('profil : ' + field + ' ' + id + ' -> ' + value); return true } catch (e) { log('ERREUR écriture profil : ' + e.message); return false }
         }
       }
       // 2. sinon l'insérer après la ligne `name:` (ou après l'id)
@@ -256,8 +259,8 @@ exports.apply = function apply (ctx, config) {
         if (lines[j].startsWith(indent + '- id:')) break
         if (/^\s*name:/.test(lines[j])) { insertAt = j; break }
       }
-      lines.splice(insertAt + 1, 0, indent + '  contextWindow: ' + ctxSize)
-      try { writeFileSync(join(profileDir, 'cordis.patch.yml'), lines.join('\n'), 'utf8'); log('profil : contextWindow ' + id + ' inséré -> ' + ctxSize); return true } catch (e) { log('ERREUR écriture profil : ' + e.message); return false }
+      lines.splice(insertAt + 1, 0, indent + '  ' + field + ': ' + value)
+      try { writeFileSync(join(profileDir, 'cordis.patch.yml'), lines.join('\n'), 'utf8'); log('profil : ' + field + ' ' + id + ' inséré -> ' + value); return true } catch (e) { log('ERREUR écriture profil : ' + e.message); return false }
     }
     return false
   }
@@ -280,6 +283,7 @@ exports.apply = function apply (ctx, config) {
       out.push(indent + '  ' + id + ':')
       out.push(indent + "    modelPath: '" + m.modelPath + "'")
       out.push(indent + '    ctxSize: ' + m.ctxSize)
+      out.push(indent + '    maxTokens: ' + m.maxTokens)
       out.push(indent + "    cacheTypeK: '" + m.cacheTypeK + "'")
       out.push(indent + "    cacheTypeV: '" + m.cacheTypeV + "'")
       out.push(indent + "    mmprojPath: '" + (m.vision ? m.fullMmproj : '') + "'")
@@ -301,6 +305,7 @@ exports.apply = function apply (ctx, config) {
       const m = cur()
       if (m) {
         if (CTX_CHOICES.includes(Number(next.ctxSize))) m.ctxSize = Number(next.ctxSize)
+        if (MAX_TOKENS_CHOICES.includes(Number(next.maxTokens))) m.maxTokens = Number(next.maxTokens)
         if (KV_CHOICES.includes(String(next.cacheTypeK))) m.cacheTypeK = String(next.cacheTypeK)
         if (KV_CHOICES.includes(String(next.cacheTypeV))) m.cacheTypeV = String(next.cacheTypeV)
         if (typeof next.vision === 'boolean') m.vision = next.vision
@@ -320,7 +325,10 @@ exports.apply = function apply (ctx, config) {
     // poids en VRAM → ErrorOutOfDeviceMemory. L'écriture APRÈS évite la course.
     if (ready) {
       const m = cur()
-      if (m) writeProfileContextWindow(state.currentId, m.ctxSize)
+      if (m) {
+        writeProfileField(state.currentId, 'contextWindow', m.ctxSize)
+        writeProfileField(state.currentId, 'maxTokens', m.maxTokens)
+      }
       writeModelBlock()
     }
     return { ok: true, running: true, ready, pid: state.child ? state.child.pid : null, config: publicConfig() }
@@ -332,6 +340,7 @@ exports.apply = function apply (ctx, config) {
     return {
       modelId: id || state.currentId,
       ctxSize: m.ctxSize,
+      maxTokens: m.maxTokens,
       cacheTypeK: m.cacheTypeK,
       cacheTypeV: m.cacheTypeV,
       vision: m.vision,
@@ -394,12 +403,14 @@ exports.apply = function apply (ctx, config) {
     if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }); return }
     const body = await readJsonBody(req)
     if (body.ctxSize !== undefined && !CTX_CHOICES.includes(Number(body.ctxSize))) { json(res, 400, { error: 'ctxSize invalide (puissances de 2 de 65536 à 1048576)' }); return }
+    if (body.maxTokens !== undefined && !MAX_TOKENS_CHOICES.includes(Number(body.maxTokens))) { json(res, 400, { error: 'maxTokens invalide' }); return }
     if (body.cacheTypeK !== undefined && !KV_CHOICES.includes(String(body.cacheTypeK))) { json(res, 400, { error: 'cacheTypeK invalide' }); return }
     if (body.cacheTypeV !== undefined && !KV_CHOICES.includes(String(body.cacheTypeV))) { json(res, 400, { error: 'cacheTypeV invalide' }); return }
     if (body.modelId !== undefined && typeof body.modelId !== 'string') { json(res, 400, { error: 'modelId invalide' }); return }
     const result = await restartWith({
       modelId: body.modelId,
       ctxSize: body.ctxSize,
+      maxTokens: body.maxTokens,
       cacheTypeK: body.cacheTypeK,
       cacheTypeV: body.cacheTypeV,
       vision: body.vision,

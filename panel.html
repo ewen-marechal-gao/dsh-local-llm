@@ -34,6 +34,9 @@
     <label><span>Contexte (tokens)</span>
       <select id="ctxSize"></select>
     </label>
+    <label><span>Limite de sortie (tokens)</span>
+      <select id="maxTokens"></select>
+    </label>
     <label><span>Quantification du cache KV (K et V)</span>
       <select id="kv"></select>
     </label>
@@ -51,6 +54,7 @@
   'use strict'
   var CTX = [65536, 131072, 262144, 524288, 1048576]
   var KV = ['q8_0', 'q6_K', 'q5_0', 'q4_0', 'q3_K', 'q2_K']
+  var MAXTOK = [4096, 8192, 16384, 32768, 65536, 131072]
   var BASE = '/dsh-local-llm/api/'
   var state = null
 
@@ -63,6 +67,7 @@
   function log(m) { $('log').textContent = m }
 
   $('ctxSize').innerHTML = CTX.map(function (n) { return '<option value="' + n + '">' + fmtCtx(n) + '</option>' }).join('')
+  $('maxTokens').innerHTML = MAXTOK.map(function (n) { return '<option value="' + n + '">' + fmtCtx(n) + '</option>' }).join('')
   $('kv').innerHTML = KV.map(function (q) { return '<option value="' + q + '">' + q + '</option>' }).join('')
 
   function api(path, opts) {
@@ -84,6 +89,7 @@
   function fillFromModel(id) {
     var cfg = (state && state.configs && state.configs[id]) || {}
     $('ctxSize').value = String(cfg.ctxSize || CTX[0])
+    $('maxTokens').value = String(cfg.maxTokens || MAXTOK[2])
     $('kv').value = cfg.cacheTypeK || 'q4_0'
     $('vision').checked = !!cfg.vision
     $('mtp').checked = !!cfg.mtp
@@ -135,6 +141,7 @@
     var body = {
       modelId: $('model').value,
       ctxSize: Number($('ctxSize').value),
+      maxTokens: Number($('maxTokens').value),
       cacheTypeK: $('kv').value,
       cacheTypeV: $('kv').value,
       vision: $('vision').checked,
