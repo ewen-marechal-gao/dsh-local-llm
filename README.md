@@ -5,8 +5,8 @@ Plugin [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) qui *
 ## Ce qu'il fait
 
 - **Démarrage automatique** — lance `llama-server.exe` au boot de DSH, en mode **détaché** (le serveur survit à l'arrêt de DSH), de façon **idempotente** (si un serveur répond déjà sur le port, il ne fait rien).
-- **Panneau de configuration** (GUI) — réglage du **contexte** (64 k → 1 M, puissances de 2), de la **quantification du cache KV**, de la **vision** (mmproj), de l'**alias** et des **arguments supplémentaires**, avec **redémarrage** du serveur.
-- **Persistance** — la configuration est écrite dans `cordis.patch.yml` (bloc modèle), donc conservée après redémarrage et compatible avec `outils/basculer-modele.cmd`.
+- **Panneau de configuration** (GUI) — choix du **modèle**, réglage du **contexte** (64 k → 1 M, puissances de 2), de la **quantification du cache KV**, de la **vision** (mmproj), du **MTP** et des **arguments supplémentaires**, avec **redémarrage** du serveur.
+- **Persistance et synchronisation** — la configuration **par modèle** est écrite dans `cordis.patch.yml` ; le **contexte** est synchronisé avec la config du modèle dans le profil DSH (ligne `llm-pi-ai`).
 
 ## Architecture
 
@@ -42,7 +42,7 @@ Puis redémarrer DSH. Le serveur démarre automatiquement.
 
 ## Configuration
 
-Le bloc modèle vit entre les marqueurs `# >>> BLOC MODELE` / `# <<< BLOC MODELE` dans `cordis.patch.yml` :
+La configuration **par modèle** vit entre les marqueurs `# >>> BLOC MODELES` / `# <<< BLOC MODELES` dans `cordis.patch.yml` :
 
 ```yaml
 - insert:
@@ -50,20 +50,30 @@ Le bloc modèle vit entre les marqueurs `# >>> BLOC MODELE` / `# <<< BLOC MODELE
       name: 'dsh-local-llm'
       config:
         checkUrl: 'http://127.0.0.1:8080/v1/models'
-        checkTimeoutMs: 3000
-        maxRetries: 60
-        retryDelayMs: 2000
-        stopOnUnload: false
-        # >>> BLOC MODELE
-        modelPath: 'C:\…\Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf'
-        alias: 'qwen4-35b-a3b'
-        ctxSize: 524288
-        cacheTypeK: 'q4_0'
-        cacheTypeV: 'q4_0'
-        mmprojPath: 'C:\…\mmproj-F16.gguf'
-        extraArgs: ['--load-mode', 'mmap', '--lazy-mode', 'on', '-ot', 'per_layer_token_embd=CPU']
-        # <<< BLOC MODELE
+        panelPort: 8792
+        # >>> BLOC MODELES
+        currentModel: 'qwen4-35b-a3b'
+        models:
+          qwen4-35b-a3b:
+            modelPath: 'C:\…\Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf'
+            ctxSize: 262144
+            cacheTypeK: 'q4_0'
+            cacheTypeV: 'q4_0'
+            mmprojPath: 'C:\…\mmproj-F16.gguf'
+            mtp: false
+            extraArgs: ['--load-mode', 'mmap', …]
+          qwen3.6-35b-a3b:
+            modelPath: 'C:\…\Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf'
+            ctxSize: 131072
+            cacheTypeK: 'q8_0'
+            cacheTypeV: 'q8_0'
+            mmprojPath: ''
+            mtp: false
+            extraArgs: []
+        # <<< BLOC MODELES
 ```
+
+La **clé** de chaque entrée de `models` est l'identifiant du modèle (celui de la ligne `llm-pi-ai` du profil).
 
 | Clé | Rôle |
 |---|---|
@@ -71,12 +81,13 @@ Le bloc modèle vit entre les marqueurs `# >>> BLOC MODELE` / `# <<< BLOC MODELE
 | `maxRetries` / `retryDelayMs` | Nombre de sondes et délai avant de renoncer au démarrage |
 | `stopOnUnload` | `true` arrête le serveur à la fermeture de DSH (défaut `false` : détaché) |
 | `panelPort` | Port du panneau de configuration (défaut `8792`) |
-| `modelPath` | Chemin du GGUF (modèles scindés : pointer le `-00001-of-00002`) |
-| `ctxSize` | Taille du contexte (puissance de 2, 65 536 → 1 048 576) |
-| `cacheTypeK` / `cacheTypeV` | Quantification du cache KV (`q8_0`, `q4_0`, …) |
-| `mmprojPath` | Projecteur multimodal (vide = texte seul) |
-| `mtp` | Multi-Token Prediction : décodage spéculatif (`--spec-type draft-mtp --spec-draft-n-max 2`) |
-| `extraArgs` | Arguments supplémentaires passés tels quels à `llama-server` |
+| `currentModel` | Modèle servi au démarrage |
+| `models.<id>.modelPath` | Chemin du GGUF (modèles scindés : pointer le `-00001-of-00002`) |
+| `models.<id>.ctxSize` | Taille du contexte (puissance de 2, 65 536 → 1 048 576) |
+| `models.<id>.cacheTypeK/V` | Quantification du cache KV (`q8_0`, `q4_0`, …) |
+| `models.<id>.mmprojPath` | Projecteur multimodal (vide = texte seul) |
+| `models.<id>.mtp` | Multi-Token Prediction (décodage spéculatif) |
+| `models.<id>.extraArgs` | Arguments supplémentaires passés tels quels à `llama-server` |
 
 Les flags statiques (`--device Vulkan0 --gpu-layers 999 --flash-attn auto --jinja --host 127.0.0.1 --port 8080 --parallel 1`) sont dans `index.js` ; ils correspondent au déploiement RX 7900 XT (Vulkan).
 
@@ -85,8 +96,9 @@ Les flags statiques (`--device Vulkan0 --gpu-layers 999 --flash-attn auto --jinj
 Le panneau est servi sur un **serveur HTTP dédié, port fixe local `8792`** (voir `panelPort`). Le bouton client ouvre `http://127.0.0.1:8792/dsh-local-llm/panel` — un port fixe est nécessaire car l'onglet « browser » n'accepte que les URL http(s), et l'origine du renderer de bureau (`dsh-app://app`) n'en est pas une.
 
 1. Cliquer sur le bouton **« 🦙 llama »** près du composeur.
-2. Le panneau s'ouvre dans le panneau droit : état du serveur, contexte, KV, vision, alias, arguments.
-3. **« Appliquer et redémarrer »** réécrit le bloc modèle et relance le serveur ; **« Redémarrer seulement »** relance sans rien changer.
+2. Le panneau s'ouvre dans le panneau droit : **sélecteur de modèle**, état du serveur, contexte, KV, vision, MTP, arguments.
+3. Le **contexte** est initialisé depuis la config du modèle dans le profil (`contextWindow`) ; après un **« Appliquer et redémarrer »** réussi, il est **réécrit** dans le profil (aller-retour de synchronisation).
+4. **« Appliquer et redémarrer »** réécrit la config du modèle + relance le serveur ; **« Redémarrer seulement »** relance sans rien changer.
 
 ## Journalisation
 
@@ -104,5 +116,5 @@ Ces deux fichiers sont exclus du dépôt (`.gitignore`).
 
 ## État actuel
 
-- **Qwen4-35B-A3B** (UD-IQ3_XXS), contexte 524 288, cache KV `q4_0`, vision activée — configuré pour une RX 7900 XT (Vulkan).
+- **Qwen4-35B-A3B** (UD-IQ3_XXS) et **Qwen3.6-35B-A3B** (UD-Q3_K_XL), chacun avec sa propre config serveur — RX 7900 XT (Vulkan).
 - **À venir** : généralisation à d'autres moteurs/modèles locaux.

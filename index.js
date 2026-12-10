@@ -1,9 +1,10 @@
 'use strict'
 /**
- * dsh-local-llm — démarre llama.cpp (llama-server) au boot de DSH,
- * en mode détaché et idempotent, et expose une petite GUI (panneau HTML + API HTTP)
- * pour régler le contexte, la quantification du cache KV, la vision et relancer le
- * serveur sans éditer les fichiers à la main.
+ * dsh-local-llm — démarre un LLM local (llama.cpp / llama-server) au boot de DSH,
+ * en mode détaché et idempotent, et expose un panneau de configuration (GUI + API HTTP)
+ * pour choisir le modèle, régler le contexte, la quantification du cache KV, la vision,
+ * le MTP et relancer le serveur. Le contexte est synchronisé avec la config du modèle
+ * dans le profil DSH (ligne `llm-pi-ai`).
  *
  * Plugin EXTERNE : aucun import `@deepseek-ai/*`, aucune lecture par pipe
  * (stdio redirigé vers un descripteur de fichier), journal avant tout require.
@@ -46,7 +47,6 @@ function num (value, fallback) {
   return Number.isFinite(n) && n > 0 ? n : fallback
 }
 
-/** Résout un chemin relatif contre `base` ; chaîne vide conservée telle quelle. */
 function resolvePath (p, base) {
   if (typeof p !== 'string' || p.trim() === '') return ''
   return isAbsolute(p) ? p : resolve(base, p)
@@ -62,22 +62,38 @@ exports.apply = function apply (ctx, config) {
   const retryDelayMs = num(cfg(c.retryDelayMs, 2000), 2000)
   const stopOnUnload = cfg(c.stopOnUnload, false) === true
   const panelPort = num(cfg(c.panelPort, 8792), 8792)
+  const profileDir = String(cfg(c.profileDir, process.cwd()))
 
-  // ── État mutable : la GUI peut changer le bloc modèle à chaud ──────────────
+  // ── Modèles : config par modèle ────────────────────────────────────────────
+  const rawModels = (c.models && typeof c.models === 'object') ? c.models : {}
+  const models = {}
+  for (const [id, m] of Object.entries(rawModels)) {
+    const mm = (m && typeof m === 'object' && typeof m.get === 'function') ? (m.get() || {}) : (m || {})
+    const fullMmproj = resolvePath(cfg(mm.mmprojPath, ''), join(__dirname, '..'))
+    models[id] = {
+      modelPath: resolvePath(cfg(mm.modelPath, ''), join(__dirname, '..')),
+      ctxSize: num(cfg(mm.ctxSize, 524288), 524288),
+      cacheTypeK: String(cfg(mm.cacheTypeK, 'q4_0')),
+      cacheTypeV: String(cfg(mm.cacheTypeV, 'q4_0')),
+      fullMmproj,
+      vision: fullMmproj !== '' && existsSync(fullMmproj),
+      mtp: cfg(mm.mtp, false) === true,
+      extraArgs: Array.isArray(mm.extraArgs) ? mm.extraArgs.map(String) : []
+    }
+  }
+
   const state = {
-    modelPath: resolvePath(cfg(c.modelPath, ''), join(__dirname, '..')),
-    alias: String(cfg(c.alias, 'qwen4-35b-a3b')),
-    ctxSize: num(cfg(c.ctxSize, 524288), 524288),
-    cacheTypeK: String(cfg(c.cacheTypeK, 'q4_0')),
-    cacheTypeV: String(cfg(c.cacheTypeV, 'q4_0')),
-    fullMmproj: resolvePath(cfg(c.mmprojPath, ''), join(__dirname, '..')),
-    extraArgs: Array.isArray(c.extraArgs) ? c.extraArgs.map(String) : [],
-    mtp: cfg(c.mtp, false) === true,
+    models,
+    currentId: String(cfg(c.currentModel, Object.keys(models)[0] || '')),
     child: null,
     disposed: false,
     inFlight: false
   }
-  state.vision = state.fullMmproj !== '' && existsSync(state.fullMmproj)
+
+  /** La config du modèle actif (retombe sur le premier modèle si l'id est inconnu). */
+  function cur () {
+    return state.models[state.currentId] || Object.values(state.models)[0] || null
+  }
 
   async function isRunning () {
     const ac = new AbortController()
@@ -86,30 +102,33 @@ exports.apply = function apply (ctx, config) {
   }
 
   function buildArgs () {
+    const m = cur()
+    if (!m) return []
     const args = [
-      '--model', state.modelPath,
+      '--model', m.modelPath,
       '--device', 'Vulkan0',
       '--gpu-layers', '999',
-      '--ctx-size', String(state.ctxSize),
-      '--cache-type-k', state.cacheTypeK,
-      '--cache-type-v', state.cacheTypeV,
+      '--ctx-size', String(m.ctxSize),
+      '--cache-type-k', m.cacheTypeK,
+      '--cache-type-v', m.cacheTypeV,
       '--flash-attn', 'auto',
       '--jinja',
-      '--alias', state.alias,
+      '--alias', state.currentId,
       '--host', '127.0.0.1',
       '--port', '8080',
       '--parallel', '1'
     ]
-    if (state.vision && state.fullMmproj && existsSync(state.fullMmproj)) args.push('--mmproj', state.fullMmproj)
-    if (state.mtp) args.push('--spec-type', 'draft-mtp', '--spec-draft-n-max', '2')
-    for (const a of state.extraArgs) args.push(a)
+    if (m.vision && m.fullMmproj && existsSync(m.fullMmproj)) args.push('--mmproj', m.fullMmproj)
+    if (m.mtp) args.push('--spec-type', 'draft-mtp', '--spec-draft-n-max', '2')
+    for (const a of m.extraArgs) args.push(a)
     return args
   }
 
   function startServer () {
-    if (state.child) return
+    if (state.child) return false
     if (!existsSync(exe)) { log('ERREUR : llama-server.exe introuvable : ' + exe); return false }
-    if (!state.modelPath || !existsSync(state.modelPath)) { log('ERREUR : modèle introuvable : ' + state.modelPath); return false }
+    const m = cur()
+    if (!m || !m.modelPath || !existsSync(m.modelPath)) { log('ERREUR : modèle introuvable : ' + (m && m.modelPath)); return false }
 
     const outFd = openSync(join(__dirname, 'llama-server.log'), 'a')
     const args = buildArgs()
@@ -117,9 +136,9 @@ exports.apply = function apply (ctx, config) {
     try {
       state.child = spawn(exe, args, {
         cwd: join(__dirname, '..'),
-        detached: true,          // survit à l'arrêt de DSH
-        windowsHide: true,       // pas de fenêtre
-        stdio: ['ignore', outFd, outFd]  // descripteur de fichier, JAMAIS un pipe
+        detached: true,
+        windowsHide: true,
+        stdio: ['ignore', outFd, outFd]
       })
     } finally { closeSync(outFd) }
     state.child.on('error', (e) => log('spawn erreur : ' + e.message))
@@ -138,7 +157,7 @@ exports.apply = function apply (ctx, config) {
     return false
   }
 
-  async function startIfNeeded () {   // idempotent : deux instances se disputeraient le port
+  async function startIfNeeded () {
     if (state.inFlight) return
     state.inFlight = true
     try {
@@ -148,7 +167,6 @@ exports.apply = function apply (ctx, config) {
     } finally { state.inFlight = false }
   }
 
-  /** Arrête le serveur, qu'il soit notre enfant ou un orphelin d'une session DSH précédente. */
   function stopServer () {
     const child = state.child
     state.child = null
@@ -166,50 +184,130 @@ exports.apply = function apply (ctx, config) {
       if (!(await isRunning())) return true
       await new Promise((r) => setTimeout(r, 500))
     }
-    log('ATTENTION : le port 8080 ne s\'est pas libéré après arrêt')
+    log("ATTENTION : le port 8080 ne s'est pas libéré après arrêt")
     return false
   }
 
-  /** Réécrit le bloc modèle (entre les marqueurs) dans cordis.patch.yml. */
+  // ── Lecture/écriture du profil DSH (ligne `llm-pi-ai`) ─────────────────────
+  /** Liste des modèles déclarés dans le profil (`llm-pi-ai.providers.*.models`). */
+  function readProfileModels () {
+    let text
+    try { text = readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8') } catch { return [] }
+    const lines = text.split(/\r?\n/)
+    const start = lines.findIndex((l) => /^- id: llm-pi-ai\s*$/.test(l))
+    if (start === -1) return []
+    let end = lines.length
+    for (let i = start + 1; i < lines.length; i++) { if (/^(- id:|- insert:)/.test(lines[i])) { end = i; break } }
+
+    const out = []
+    let inModels = false
+    let modelIndent = -1
+    for (let i = start; i < end; i++) {
+      const line = lines[i]
+      if (/^\s*models:\s*$/.test(line)) { inModels = true; continue }
+      if (!inModels) continue
+      const m = line.match(/^(\s*)- id:\s*([^\s'"]+)\s*$/)
+      if (m) {
+        modelIndent = m[1].length
+        const entry = { id: m[2] }
+        for (let j = i + 1; j < end; j++) {
+          const l2 = lines[j]
+          const mi = l2.match(/^(\s*)- id:/)
+          if (mi && mi[1].length === modelIndent) break
+          const nm = l2.match(/^\s*name:\s*(.+?)\s*$/)
+          if (nm && entry.name === undefined) entry.name = nm[1].replace(/^['"]|['"]$/g, '')
+          const cw = l2.match(/^\s*contextWindow:\s*(\d+)\s*$/)
+          if (cw) entry.contextWindow = Number(cw[1])
+          const mt = l2.match(/^\s*maxTokens:\s*(\d+)\s*$/)
+          if (mt) entry.maxTokens = Number(mt[1])
+        }
+        out.push(entry)
+      }
+    }
+    return out
+  }
+
+  /** Synchronise `contextWindow` d'un modèle dans le profil DSH. */
+  function writeProfileContextWindow (id, ctxSize) {
+    let text
+    try { text = readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8') } catch { return false }
+    const lines = text.split(/\r?\n/)
+    const start = lines.findIndex((l) => /^- id: llm-pi-ai\s*$/.test(l))
+    if (start === -1) return false
+    let end = lines.length
+    for (let i = start + 1; i < lines.length; i++) { if (/^(- id:|- insert:)/.test(lines[i])) { end = i; break } }
+    const idRe = new RegExp('^\\s*- id: ' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$')
+
+    for (let i = start; i < end; i++) {
+      if (!idRe.test(lines[i])) continue
+      const indent = (lines[i].match(/^\s*/) || [''])[0]
+      // 1. remplacer un contextWindow existant
+      for (let j = i + 1; j < end; j++) {
+        if (lines[j].startsWith(indent + '- id:')) break
+        const m = lines[j].match(/^(\s*)contextWindow:\s*\d+\s*$/)
+        if (m) {
+          lines[j] = m[1] + 'contextWindow: ' + ctxSize
+          try { writeFileSync(join(profileDir, 'cordis.patch.yml'), lines.join('\n'), 'utf8'); log('profil : contextWindow ' + id + ' -> ' + ctxSize); return true } catch (e) { log('ERREUR écriture profil : ' + e.message); return false }
+        }
+      }
+      // 2. sinon l'insérer après la ligne `name:` (ou après l'id)
+      let insertAt = i
+      for (let j = i + 1; j < end; j++) {
+        if (lines[j].startsWith(indent + '- id:')) break
+        if (/^\s*name:/.test(lines[j])) { insertAt = j; break }
+      }
+      lines.splice(insertAt + 1, 0, indent + '  contextWindow: ' + ctxSize)
+      try { writeFileSync(join(profileDir, 'cordis.patch.yml'), lines.join('\n'), 'utf8'); log('profil : contextWindow ' + id + ' inséré -> ' + ctxSize); return true } catch (e) { log('ERREUR écriture profil : ' + e.message); return false }
+    }
+    return false
+  }
+
+  /** Réécrit le bloc modèles (`currentModel` + `models`) dans cordis.patch.yml. */
   function writeModelBlock () {
     let text
-    try { text = readFileSync(PATCH, 'utf8') } catch (e) { log('ERREUR lecture ' + PATCH + ' : ' + e.message); return false }
-    const debut = '# >>> BLOC MODELE'
-    const fin = '# <<< BLOC MODELE'
+    try { text = readFileSync(PATCH, 'utf8') } catch { return false }
+    const debut = '# >>> BLOC MODELES'
+    const fin = '# <<< BLOC MODELES'
     const i1 = text.indexOf(debut)
     const i2 = text.indexOf(fin)
-    if (i1 < 0 || i2 < 0 || i2 < i1) { log('ERREUR : marqueurs ' + debut + ' / ' + fin + ' absents de ' + PATCH); return false }
+    if (i1 < 0 || i2 < 0 || i2 < i1) { log('ERREUR : marqueurs modèles absents'); return false }
 
     const indent = '        '
-    const extra = state.extraArgs.map((a) => "'" + a + "'").join(', ')
-    const bloc = [
-      indent + "modelPath: '" + state.modelPath + "'",
-      indent + "alias: '" + state.alias + "'",
-      indent + 'ctxSize: ' + state.ctxSize,
-      indent + "cacheTypeK: '" + state.cacheTypeK + "'",
-      indent + "cacheTypeV: '" + state.cacheTypeV + "'",
-      indent + "mmprojPath: '" + (state.vision ? state.fullMmproj : '') + "'",
-      indent + 'mtp: ' + (state.mtp ? 'true' : 'false'),
-      indent + 'extraArgs: [' + extra + ']'
-    ].join('\n')
+    const out = []
+    out.push(indent + "currentModel: '" + state.currentId + "'")
+    out.push(indent + 'models:')
+    for (const [id, m] of Object.entries(state.models)) {
+      out.push(indent + '  ' + id + ':')
+      out.push(indent + "    modelPath: '" + m.modelPath + "'")
+      out.push(indent + '    ctxSize: ' + m.ctxSize)
+      out.push(indent + "    cacheTypeK: '" + m.cacheTypeK + "'")
+      out.push(indent + "    cacheTypeV: '" + m.cacheTypeV + "'")
+      out.push(indent + "    mmprojPath: '" + (m.vision ? m.fullMmproj : '') + "'")
+      out.push(indent + '    mtp: ' + (m.mtp ? 'true' : 'false'))
+      out.push(indent + '    extraArgs: [' + m.extraArgs.map((a) => "'" + a + "'").join(', ') + ']')
+    }
 
     try {
-      writeFileSync(PATCH, text.slice(0, i1) + debut + '\n' + bloc + '\n' + indent + text.slice(i2), 'utf8')
-      log('bloc modèle réécrit dans cordis.patch.yml')
+      writeFileSync(PATCH, text.slice(0, i1) + debut + '\n' + out.join('\n') + '\n' + indent + text.slice(i2), 'utf8')
+      log('bloc modèles réécrit dans cordis.patch.yml')
       return true
     } catch (e) { log('ERREUR écriture ' + PATCH + ' : ' + e.message); return false }
   }
 
-  /** Applique une surcharge de config (validée), réécrit le fichier, redémarre. */
+  /** Applique une surcharge de config (validée), réécrit les fichiers, redémarre. */
   async function restartWith (next) {
     if (next) {
-      if (CTX_CHOICES.includes(Number(next.ctxSize))) state.ctxSize = Number(next.ctxSize)
-      if (KV_CHOICES.includes(String(next.cacheTypeK))) state.cacheTypeK = String(next.cacheTypeK)
-      if (KV_CHOICES.includes(String(next.cacheTypeV))) state.cacheTypeV = String(next.cacheTypeV)
-      if (typeof next.vision === 'boolean') state.vision = next.vision
-      if (typeof next.mtp === 'boolean') state.mtp = next.mtp
-      if (typeof next.alias === 'string' && next.alias.trim()) state.alias = next.alias.trim()
-      if (Array.isArray(next.extraArgs)) state.extraArgs = next.extraArgs.map(String)
+      if (typeof next.modelId === 'string' && state.models[next.modelId]) state.currentId = next.modelId
+      const m = cur()
+      if (m) {
+        if (CTX_CHOICES.includes(Number(next.ctxSize))) m.ctxSize = Number(next.ctxSize)
+        if (KV_CHOICES.includes(String(next.cacheTypeK))) m.cacheTypeK = String(next.cacheTypeK)
+        if (KV_CHOICES.includes(String(next.cacheTypeV))) m.cacheTypeV = String(next.cacheTypeV)
+        if (typeof next.vision === 'boolean') m.vision = next.vision
+        if (typeof next.mtp === 'boolean') m.mtp = next.mtp
+        if (Array.isArray(next.extraArgs)) m.extraArgs = next.extraArgs.map(String)
+        writeProfileContextWindow(state.currentId, m.ctxSize)
+      }
       if (!writeModelBlock()) return { ok: false, error: 'écriture de cordis.patch.yml impossible' }
     }
     stopServer()
@@ -221,15 +319,17 @@ exports.apply = function apply (ctx, config) {
     return { ok: true, running: true, ready, pid: state.child ? state.child.pid : null, config: publicConfig() }
   }
 
-  function publicConfig () {
+  function publicConfig (id) {
+    const m = id ? state.models[id] : cur()
+    if (!m) return null
     return {
-      alias: state.alias,
-      ctxSize: state.ctxSize,
-      cacheTypeK: state.cacheTypeK,
-      cacheTypeV: state.cacheTypeV,
-      vision: state.vision,
-      mtp: state.mtp,
-      extraArgs: state.extraArgs.slice()
+      modelId: id || state.currentId,
+      ctxSize: m.ctxSize,
+      cacheTypeK: m.cacheTypeK,
+      cacheTypeV: m.cacheTypeV,
+      vision: m.vision,
+      mtp: m.mtp,
+      extraArgs: (m.extraArgs || []).slice()
     }
   }
 
@@ -246,7 +346,7 @@ exports.apply = function apply (ctx, config) {
     void startIfNeeded()
   }
 
-  // ── API HTTP (servie par le serveur web de DSH) ────────────────────────────
+  // ── API HTTP (serveur dédié sur port fixe localhost) ───────────────────────
   function json (res, code, obj) {
     const body = JSON.stringify(obj)
     res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -262,15 +362,25 @@ exports.apply = function apply (ctx, config) {
   async function stateHandler (req, res) {
     if (req.method !== 'GET') { json(res, 405, { error: 'method not allowed' }); return }
     const running = await isRunning()
-    let model = state.alias
+    let model = state.currentId
     if (running) {
       try {
         const r = await fetch(checkUrl, { signal: AbortSignal.timeout(checkTimeoutMs) })
         const j = await r.json()
-        model = (j.data && j.data[0] && j.data[0].id) || state.alias
+        model = (j.data && j.data[0] && j.data[0].id) || state.currentId
       } catch {}
     }
-    json(res, 200, { running, model, pid: state.child ? state.child.pid : null, config: publicConfig() })
+    const configs = {}
+    for (const id of Object.keys(state.models)) configs[id] = publicConfig(id)
+    json(res, 200, {
+      running,
+      model,
+      pid: state.child ? state.child.pid : null,
+      currentModel: state.currentId,
+      models: Object.keys(state.models),
+      configs,
+      profileModels: readProfileModels()
+    })
   }
 
   async function configHandler (req, res) {
@@ -279,12 +389,14 @@ exports.apply = function apply (ctx, config) {
     if (body.ctxSize !== undefined && !CTX_CHOICES.includes(Number(body.ctxSize))) { json(res, 400, { error: 'ctxSize invalide (puissances de 2 de 65536 à 1048576)' }); return }
     if (body.cacheTypeK !== undefined && !KV_CHOICES.includes(String(body.cacheTypeK))) { json(res, 400, { error: 'cacheTypeK invalide' }); return }
     if (body.cacheTypeV !== undefined && !KV_CHOICES.includes(String(body.cacheTypeV))) { json(res, 400, { error: 'cacheTypeV invalide' }); return }
+    if (body.modelId !== undefined && typeof body.modelId !== 'string') { json(res, 400, { error: 'modelId invalide' }); return }
     const result = await restartWith({
+      modelId: body.modelId,
       ctxSize: body.ctxSize,
       cacheTypeK: body.cacheTypeK,
       cacheTypeV: body.cacheTypeV,
       vision: body.vision,
-      alias: body.alias,
+      mtp: body.mtp,
       extraArgs: body.extraArgs
     })
     if (!result.ok) { json(res, 500, result); return }
@@ -304,15 +416,9 @@ exports.apply = function apply (ctx, config) {
       const html = readFileSync(PANEL, 'utf8')
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' })
       res.end(req.method === 'HEAD' ? undefined : html)
-    } catch (e) {
-      res.writeHead(404); res.end()
-    }
+    } catch (e) { res.writeHead(404); res.end() }
   }
 
-  // ── Panneau + API HTTP : serveur dédié sur un port fixe (localhost) ────────
-  // Le port est FIXE pour que le bouton client ouvre une URL http(s) stable.
-  // `ctx.webServer` sert sur un port dynamique et `window.location.origin` vaut
-  // `dsh-app://app` dans le renderer de bureau — inutilisable pour l'onglet « browser ».
   const routes = new Map([
     ['/dsh-local-llm/panel', panelHandler],
     ['/dsh-local-llm/api/state', stateHandler],

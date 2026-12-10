@@ -28,6 +28,9 @@
   <h1>Modèle local — configuration</h1>
   <div id="status" class="status">Chargement…</div>
   <form id="form">
+    <label><span>Modèle</span>
+      <select id="model"></select>
+    </label>
     <label><span>Contexte (tokens)</span>
       <select id="ctxSize"></select>
     </label>
@@ -36,7 +39,6 @@
     </label>
     <label><input type="checkbox" id="vision"><span class="inline">Vision — charger le projecteur mmproj</span></label>
     <label><input type="checkbox" id="mtp"><span class="inline">Multi-Token Prediction (MTP) — décodage spéculatif</span></label>
-    <label><span>Alias du modèle</span><input type="text" id="alias"></label>
     <label><span>Arguments supplémentaires (séparés par des virgules)</span><input type="text" id="extraArgs"></label>
     <div class="row">
       <button type="submit" class="primary" id="apply">Appliquer et redémarrer</button>
@@ -50,6 +52,7 @@
   var CTX = [65536, 131072, 262144, 524288, 1048576]
   var KV = ['q8_0', 'q6_K', 'q5_0', 'q4_0', 'q3_K', 'q2_K']
   var BASE = '/dsh-local-llm/api/'
+  var state = null
 
   function $(id) { return document.getElementById(id) }
   function fmtCtx(n) {
@@ -72,23 +75,47 @@
     })
   }
 
+  function profileModel(id) {
+    var list = (state && state.profileModels) || []
+    for (var i = 0; i < list.length; i++) { if (list[i].id === id) return list[i] }
+    return null
+  }
+
+  function fillFromModel(id) {
+    var cfg = (state && state.configs && state.configs[id]) || {}
+    $('ctxSize').value = String(cfg.ctxSize || CTX[0])
+    $('kv').value = cfg.cacheTypeK || 'q4_0'
+    $('vision').checked = !!cfg.vision
+    $('mtp').checked = !!cfg.mtp
+    $('extraArgs').value = (cfg.extraArgs || []).join(', ')
+    // Initialiser le contexte depuis le paramètre « Model » du profil s'il existe.
+    var pm = profileModel(id)
+    if (pm && pm.contextWindow) $('ctxSize').value = String(pm.contextWindow)
+  }
+
   function refresh() {
     return api('state').then(function (r) {
+      state = r.data
       var s = $('status')
       if (r.ok && r.data.running) {
         s.className = 'status ok'
-        s.textContent = 'Serveur en marche — ' + (r.data.model || r.data.config && r.data.config.alias || '') + (r.data.pid ? ' (pid ' + r.data.pid + ')' : '')
+        s.textContent = 'Serveur en marche — ' + (r.data.model || '') + (r.data.pid ? ' (pid ' + r.data.pid + ')' : '')
       } else {
         s.className = 'status err'
         s.textContent = r.ok ? 'Serveur arrêté' : 'API inaccessible (' + (r.data.error || r.status) + ')'
       }
-      if (r.ok && r.data.config) {
-        $('ctxSize').value = String(r.data.config.ctxSize)
-        $('kv').value = r.data.config.cacheTypeK || 'q4_0'
-        $('vision').checked = !!r.data.config.vision
-        $('mtp').checked = !!r.data.config.mtp
-        $('alias').value = r.data.config.alias || ''
-        $('extraArgs').value = (r.data.config.extraArgs || []).join(', ')
+      if (r.ok) {
+        var models = r.data.models || []
+        var sel = $('model')
+        var prev = sel.value
+        sel.innerHTML = models.map(function (id) {
+          var pm = profileModel(id)
+          var label = pm && pm.name ? (pm.name + ' — ' + id) : id
+          return '<option value="' + id + '">' + label + '</option>'
+        }).join('')
+        var target = (prev && models.indexOf(prev) >= 0) ? prev : r.data.currentModel
+        sel.value = target || models[0] || ''
+        fillFromModel(sel.value)
       }
     })
   }
@@ -96,19 +123,22 @@
   function busy(on) {
     $('apply').disabled = on
     $('restart').disabled = on
+    $('model').disabled = on
   }
+
+  $('model').addEventListener('change', function () { fillFromModel(this.value) })
 
   $('form').addEventListener('submit', function (e) {
     e.preventDefault()
     busy(true)
     log('Application de la configuration…')
     var body = {
+      modelId: $('model').value,
       ctxSize: Number($('ctxSize').value),
       cacheTypeK: $('kv').value,
       cacheTypeV: $('kv').value,
       vision: $('vision').checked,
       mtp: $('mtp').checked,
-      alias: $('alias').value.trim(),
       extraArgs: $('extraArgs').value.split(',').map(function (s) { return s.trim() }).filter(Boolean)
     }
     api('config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
