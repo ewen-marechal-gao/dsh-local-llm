@@ -72,6 +72,7 @@ exports.apply = function apply (ctx, config) {
     cacheTypeV: String(cfg(c.cacheTypeV, 'q4_0')),
     fullMmproj: resolvePath(cfg(c.mmprojPath, ''), join(__dirname, '..')),
     extraArgs: Array.isArray(c.extraArgs) ? c.extraArgs.map(String) : [],
+    mtp: cfg(c.mtp, false) === true,
     child: null,
     disposed: false,
     inFlight: false
@@ -100,6 +101,7 @@ exports.apply = function apply (ctx, config) {
       '--parallel', '1'
     ]
     if (state.vision && state.fullMmproj && existsSync(state.fullMmproj)) args.push('--mmproj', state.fullMmproj)
+    if (state.mtp) args.push('--spec-type', 'draft-mtp', '--spec-draft-n-max', '2')
     for (const a of state.extraArgs) args.push(a)
     return args
   }
@@ -187,6 +189,7 @@ exports.apply = function apply (ctx, config) {
       indent + "cacheTypeK: '" + state.cacheTypeK + "'",
       indent + "cacheTypeV: '" + state.cacheTypeV + "'",
       indent + "mmprojPath: '" + (state.vision ? state.fullMmproj : '') + "'",
+      indent + 'mtp: ' + (state.mtp ? 'true' : 'false'),
       indent + 'extraArgs: [' + extra + ']'
     ].join('\n')
 
@@ -204,6 +207,7 @@ exports.apply = function apply (ctx, config) {
       if (KV_CHOICES.includes(String(next.cacheTypeK))) state.cacheTypeK = String(next.cacheTypeK)
       if (KV_CHOICES.includes(String(next.cacheTypeV))) state.cacheTypeV = String(next.cacheTypeV)
       if (typeof next.vision === 'boolean') state.vision = next.vision
+      if (typeof next.mtp === 'boolean') state.mtp = next.mtp
       if (typeof next.alias === 'string' && next.alias.trim()) state.alias = next.alias.trim()
       if (Array.isArray(next.extraArgs)) state.extraArgs = next.extraArgs.map(String)
       if (!writeModelBlock()) return { ok: false, error: 'écriture de cordis.patch.yml impossible' }
@@ -224,6 +228,7 @@ exports.apply = function apply (ctx, config) {
       cacheTypeK: state.cacheTypeK,
       cacheTypeV: state.cacheTypeV,
       vision: state.vision,
+      mtp: state.mtp,
       extraArgs: state.extraArgs.slice()
     }
   }

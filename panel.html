@@ -35,6 +35,7 @@
       <select id="kv"></select>
     </label>
     <label><input type="checkbox" id="vision"><span class="inline">Vision — charger le projecteur mmproj</span></label>
+    <label><input type="checkbox" id="mtp"><span class="inline">Multi-Token Prediction (MTP) — décodage spéculatif</span></label>
     <label><span>Alias du modèle</span><input type="text" id="alias"></label>
     <label><span>Arguments supplémentaires (séparés par des virgules)</span><input type="text" id="extraArgs"></label>
     <div class="row">
@@ -85,6 +86,7 @@
         $('ctxSize').value = String(r.data.config.ctxSize)
         $('kv').value = r.data.config.cacheTypeK || 'q4_0'
         $('vision').checked = !!r.data.config.vision
+        $('mtp').checked = !!r.data.config.mtp
         $('alias').value = r.data.config.alias || ''
         $('extraArgs').value = (r.data.config.extraArgs || []).join(', ')
       }
@@ -105,6 +107,7 @@
       cacheTypeK: $('kv').value,
       cacheTypeV: $('kv').value,
       vision: $('vision').checked,
+      mtp: $('mtp').checked,
       alias: $('alias').value.trim(),
       extraArgs: $('extraArgs').value.split(',').map(function (s) { return s.trim() }).filter(Boolean)
     }

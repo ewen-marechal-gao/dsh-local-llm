@@ -75,6 +75,7 @@ Le bloc modèle vit entre les marqueurs `# >>> BLOC MODELE` / `# <<< BLOC MODELE
 | `ctxSize` | Taille du contexte (puissance de 2, 65 536 → 1 048 576) |
 | `cacheTypeK` / `cacheTypeV` | Quantification du cache KV (`q8_0`, `q4_0`, …) |
 | `mmprojPath` | Projecteur multimodal (vide = texte seul) |
+| `mtp` | Multi-Token Prediction : décodage spéculatif (`--spec-type draft-mtp --spec-draft-n-max 2`) |
 | `extraArgs` | Arguments supplémentaires passés tels quels à `llama-server` |
 
 Les flags statiques (`--device Vulkan0 --gpu-layers 999 --flash-attn auto --jinja --host 127.0.0.1 --port 8080 --parallel 1`) sont dans `index.js` ; ils correspondent au déploiement RX 7900 XT (Vulkan).

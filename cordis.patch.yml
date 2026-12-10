@@ -21,5 +21,7 @@
         cacheTypeK: 'q4_0'
         cacheTypeV: 'q4_0'
         mmprojPath: 'C:\Users\Ewen\Documents\deepseek-harness\default-workspace\models\Qwen4-35B-A3B-GGUF\mmproj-F16.gguf'
+        # Multi-Token Prediction (décodage spéculatif) : ajoute --spec-type draft-mtp --spec-draft-n-max 2
+        mtp: false
         extraArgs: ['--load-mode', 'mmap', '--lazy-mode', 'on', '-ot', 'per_layer_token_embd=CPU']
         # <<< BLOC MODELE
