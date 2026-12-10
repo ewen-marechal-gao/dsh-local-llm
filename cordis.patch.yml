@@ -1,9 +1,9 @@
-# Patch de bundle de dsh-llama-server-auto-start.
+# Patch de bundle de dsh-local-llm.
 # Monté via `dsh.profile.bundles` (voir package.json du profil) : cette ligne
 # `insert:` fournit la configuration du plugin, résolu par son nom de paquet.
 - insert:
-    - id: llama-server-auto-start
-      name: 'dsh-llama-server-auto-start'
+    - id: local-llm
+      name: 'dsh-local-llm'
       config:
         checkUrl: 'http://127.0.0.1:8080/v1/models'
         checkTimeoutMs: 3000

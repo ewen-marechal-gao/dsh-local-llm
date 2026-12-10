@@ -1,8 +1,8 @@
 {
-  "name": "dsh-llama-server-auto-start",
+  "name": "dsh-local-llm",
   "version": "1.0.0",
   "private": true,
-  "description": "Auto-start llama.cpp (llama-server) at DSH boot, detached and idempotent, with a config panel (context, KV cache quantization, vision) and server restart.",
+  "description": "Launch and use local LLMs in DeepSeek Harness — currently Qwen via llama.cpp (llama-server): auto-start, config panel (context, KV cache quantization, vision) and server restart.",
   "license": "MIT",
   "main": "index.js",
   "type": "commonjs",

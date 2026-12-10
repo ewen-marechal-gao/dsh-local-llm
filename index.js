@@ -1,6 +1,6 @@
 'use strict'
 /**
- * dsh-llama-server-auto-start — démarre llama.cpp (llama-server) au boot de DSH,
+ * dsh-local-llm — démarre llama.cpp (llama-server) au boot de DSH,
  * en mode détaché et idempotent, et expose une petite GUI (panneau HTML + API HTTP)
  * pour régler le contexte, la quantification du cache KV, la vision et relancer le
  * serveur sans éditer les fichiers à la main.
@@ -26,7 +26,7 @@ function log (message) {
 
 log('=== chargement du module ===')
 
-exports.name = 'llama-server-auto-start'
+exports.name = 'local-llm'
 exports.inject = ['webServer']
 
 const CTX_CHOICES = [65536, 131072, 262144, 524288, 1048576]
@@ -235,7 +235,7 @@ exports.apply = function apply (ctx, config) {
         state.disposed = true
         if (stopOnUnload) { stopServer() } else { log('disposer : le serveur reste en marche (détaché)') }
       }
-    }, 'llama-server-auto-start')
+    }, 'local-llm')
   } else {
     void startIfNeeded()
   }
@@ -305,13 +305,13 @@ exports.apply = function apply (ctx, config) {
 
   if (ctx.webServer && typeof ctx.webServer.register === 'function') {
     const routes = [
-      ['/dsh-llama-server-auto-start/panel', panelHandler],
-      ['/dsh-llama-server-auto-start/api/state', stateHandler],
-      ['/dsh-llama-server-auto-start/api/config', configHandler],
-      ['/dsh-llama-server-auto-start/api/restart', restartHandler]
+      ['/dsh-local-llm/panel', panelHandler],
+      ['/dsh-local-llm/api/state', stateHandler],
+      ['/dsh-local-llm/api/config', configHandler],
+      ['/dsh-local-llm/api/restart', restartHandler]
     ]
     for (const [path, handler] of routes) {
-      ctx.effect(() => ctx.webServer.register({ kind: 'exact', path, handler }), 'llama-server-auto-start: route ' + path)
+      ctx.effect(() => ctx.webServer.register({ kind: 'exact', path, handler }), 'local-llm: route ' + path)
     }
     log('API HTTP enregistrée (panel + state/config/restart)')
   }
