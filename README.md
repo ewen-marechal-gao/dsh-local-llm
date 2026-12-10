@@ -4,7 +4,7 @@ Plugin [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) qui *
 
 ## Ce qu'il fait
 
-- **Démarrage automatique** — lance `llama-server.exe` au boot de DSH, en mode **détaché** (le serveur survit à l'arrêt de DSH), de façon **idempotente** (si un serveur répond déjà sur le port, il ne fait rien).
+- **Démarrage automatique** — lance `llama-server.exe` au boot de DSH, en mode **détaché** (il survit aux rechargements du plugin mais **s'arrête à la fermeture de DSH**), de façon **idempotente** (si un serveur répond déjà sur le port, il ne fait rien).
 - **Panneau de configuration** (GUI) — choix du **modèle**, réglage du **contexte** (64 k → 1 M, puissances de 2), de la **quantification du cache KV**, de la **vision** (mmproj), du **MTP** et des **arguments supplémentaires**, avec **redémarrage** du serveur.
 - **Persistance et synchronisation** — la configuration **par modèle** est écrite dans `cordis.patch.yml` ; le **contexte** est synchronisé avec la config du modèle dans le profil DSH (ligne `llm-pi-ai`).
 
@@ -79,7 +79,7 @@ La **clé** de chaque entrée de `models` est l'identifiant du modèle (celui de
 |---|---|
 | `checkUrl` | URL interrogée pour détecter un serveur déjà en marche |
 | `maxRetries` / `retryDelayMs` | Nombre de sondes et délai avant de renoncer au démarrage |
-| `stopOnUnload` | `true` arrête le serveur à la fermeture de DSH (défaut `false` : détaché) |
+| `stopOnUnload` | `true` arrête aussi le serveur lors d'un **rechargement** du plugin (défaut `false`) |
 | `panelPort` | Port du panneau de configuration (défaut `8792`) |
 | `currentModel` | Modèle servi au démarrage |
 | `models.<id>.modelPath` | Chemin du GGUF (modèles scindés : pointer le `-00001-of-00002`) |

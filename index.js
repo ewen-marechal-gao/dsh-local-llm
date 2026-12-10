@@ -30,6 +30,28 @@ log('=== chargement du module ===')
 
 exports.name = 'local-llm'
 
+// ── Arrêt du serveur à la fermeture de DSH ──────────────────────────────────
+// Le serveur est lancé détaché (il survit au rechargement du plugin). Pour qu'il
+// s'arrête à la fermeture de DSH, on tue l'enfant actif sur `exit` / SIGINT /
+// SIGTERM. Le disposer de l'effet, lui, ne doit PAS le faire : il s'exécute aussi
+// lors des rechargements (HMR) — on éviterait un double (re)lancement à chaque
+// « Appliquer ».
+let activeChild = null
+let exitHookInstalled = false
+
+function installExitHook () {
+  if (exitHookInstalled) return
+  exitHookInstalled = true
+  const kill = () => {
+    try { if (activeChild && activeChild.pid) activeChild.kill() } catch {}
+  }
+  process.on('exit', kill)
+  process.on('SIGINT', () => { kill(); process.exit(0) })
+  process.on('SIGTERM', () => { kill(); process.exit(0) })
+}
+
+installExitHook()
+
 const CTX_CHOICES = [65536, 131072, 262144, 524288, 1048576]
 const KV_CHOICES = ['q8_0', 'q6_K', 'q5_0', 'q4_0', 'q3_K', 'q2_K']
 const MAX_TOKENS_CHOICES = [4096, 8192, 16384, 32768, 65536, 131072]
@@ -142,9 +164,10 @@ exports.apply = function apply (ctx, config) {
         windowsHide: true,
         stdio: ['ignore', outFd, outFd]
       })
+      activeChild = state.child
     } finally { closeSync(outFd) }
     state.child.on('error', (e) => log('spawn erreur : ' + e.message))
-    state.child.on('exit', (code) => { log('serveur terminé (code ' + code + ')'); state.child = null })
+    state.child.on('exit', (code) => { log('serveur terminé (code ' + code + ')'); state.child = null; activeChild = null })
     state.child.unref()
     return true
   }
@@ -172,6 +195,7 @@ exports.apply = function apply (ctx, config) {
   function stopServer () {
     const child = state.child
     state.child = null
+    activeChild = null
     if (child) { try { child.kill() } catch {} }
     if (process.platform === 'win32') {
       const tk = spawn('taskkill', ['/IM', 'llama-server.exe', '/F'], { stdio: 'ignore' })
