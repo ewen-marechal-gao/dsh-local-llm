@@ -9,6 +9,7 @@
  * (stdio redirigé vers un descripteur de fichier), journal avant tout require.
  */
 const { spawn } = require('node:child_process')
+const http = require('node:http')
 const { appendFileSync, existsSync, openSync, closeSync, statSync, writeFileSync, readFileSync } = require('node:fs')
 const { join, isAbsolute, resolve } = require('node:path')
 
@@ -27,7 +28,6 @@ function log (message) {
 log('=== chargement du module ===')
 
 exports.name = 'local-llm'
-exports.inject = ['webServer']
 
 const CTX_CHOICES = [65536, 131072, 262144, 524288, 1048576]
 const KV_CHOICES = ['q8_0', 'q6_K', 'q5_0', 'q4_0', 'q3_K', 'q2_K']
@@ -61,6 +61,7 @@ exports.apply = function apply (ctx, config) {
   const maxRetries = num(cfg(c.maxRetries, 60), 60)
   const retryDelayMs = num(cfg(c.retryDelayMs, 2000), 2000)
   const stopOnUnload = cfg(c.stopOnUnload, false) === true
+  const panelPort = num(cfg(c.panelPort, 8792), 8792)
 
   // ── État mutable : la GUI peut changer le bloc modèle à chaud ──────────────
   const state = {
@@ -303,16 +304,35 @@ exports.apply = function apply (ctx, config) {
     }
   }
 
-  if (ctx.webServer && typeof ctx.webServer.register === 'function') {
-    const routes = [
-      ['/dsh-local-llm/panel', panelHandler],
-      ['/dsh-local-llm/api/state', stateHandler],
-      ['/dsh-local-llm/api/config', configHandler],
-      ['/dsh-local-llm/api/restart', restartHandler]
-    ]
-    for (const [path, handler] of routes) {
-      ctx.effect(() => ctx.webServer.register({ kind: 'exact', path, handler }), 'local-llm: route ' + path)
-    }
-    log('API HTTP enregistrée (panel + state/config/restart)')
+  // ── Panneau + API HTTP : serveur dédié sur un port fixe (localhost) ────────
+  // Le port est FIXE pour que le bouton client ouvre une URL http(s) stable.
+  // `ctx.webServer` sert sur un port dynamique et `window.location.origin` vaut
+  // `dsh-app://app` dans le renderer de bureau — inutilisable pour l'onglet « browser ».
+  const routes = new Map([
+    ['/dsh-local-llm/panel', panelHandler],
+    ['/dsh-local-llm/api/state', stateHandler],
+    ['/dsh-local-llm/api/config', configHandler],
+    ['/dsh-local-llm/api/restart', restartHandler]
+  ])
+
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => {
+      const server = http.createServer((req, res) => {
+        const pathname = (req.url || '/').split('?')[0]
+        const handler = routes.get(pathname)
+        if (handler) {
+          Promise.resolve(handler(req, res)).catch((e) => {
+            try { json(res, 500, { error: String((e && e.message) || e) }) } catch {}
+          })
+        } else {
+          json(res, 404, { error: 'not found' })
+        }
+      })
+      server.on('error', (e) => log('panneau HTTP : ' + e.message))
+      server.listen(panelPort, '127.0.0.1', () => {
+        log('panneau HTTP sur http://127.0.0.1:' + panelPort + '/dsh-local-llm/panel')
+      })
+      return () => { try { server.close() } catch {} }
+    }, 'local-llm: panel server')
   }
 }

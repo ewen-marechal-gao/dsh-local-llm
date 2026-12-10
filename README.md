@@ -70,6 +70,7 @@ Le bloc modèle vit entre les marqueurs `# >>> BLOC MODELE` / `# <<< BLOC MODELE
 | `checkUrl` | URL interrogée pour détecter un serveur déjà en marche |
 | `maxRetries` / `retryDelayMs` | Nombre de sondes et délai avant de renoncer au démarrage |
 | `stopOnUnload` | `true` arrête le serveur à la fermeture de DSH (défaut `false` : détaché) |
+| `panelPort` | Port du panneau de configuration (défaut `8792`) |
 | `modelPath` | Chemin du GGUF (modèles scindés : pointer le `-00001-of-00002`) |
 | `ctxSize` | Taille du contexte (puissance de 2, 65 536 → 1 048 576) |
 | `cacheTypeK` / `cacheTypeV` | Quantification du cache KV (`q8_0`, `q4_0`, …) |
@@ -79,6 +80,8 @@ Le bloc modèle vit entre les marqueurs `# >>> BLOC MODELE` / `# <<< BLOC MODELE
 Les flags statiques (`--device Vulkan0 --gpu-layers 999 --flash-attn auto --jinja --host 127.0.0.1 --port 8080 --parallel 1`) sont dans `index.js` ; ils correspondent au déploiement RX 7900 XT (Vulkan).
 
 ## GUI
+
+Le panneau est servi sur un **serveur HTTP dédié, port fixe local `8792`** (voir `panelPort`). Le bouton client ouvre `http://127.0.0.1:8792/dsh-local-llm/panel` — un port fixe est nécessaire car l'onglet « browser » n'accepte que les URL http(s), et l'origine du renderer de bureau (`dsh-app://app`) n'en est pas une.
 
 1. Cliquer sur le bouton **« 🦙 llama »** près du composeur.
 2. Le panneau s'ouvre dans le panneau droit : état du serveur, contexte, KV, vision, alias, arguments.
