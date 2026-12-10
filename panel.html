@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llama-server — configuration</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; padding: 16px; background: #1b1d23; color: #e6e6e6; }
+  h1 { font-size: 16px; margin: 0 0 12px; font-weight: 600; }
+  .status { padding: 8px 10px; border-radius: 6px; margin-bottom: 14px; font-size: 13px; border: 1px solid #333; background: #23252c; }
+  .status.ok { border-color: #2f6f3a; background: #1d2b20; }
+  .status.err { border-color: #7a2f2f; background: #2b1d1d; }
+  label { display: block; margin-bottom: 12px; }
+  label > span { display: block; margin-bottom: 4px; font-size: 12px; color: #9aa; }
+  .inline { display: inline !important; }
+  select, input[type=text] { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 6px; border: 1px solid #3a3d46; background: #101216; color: #e6e6e6; font: inherit; }
+  input[type=checkbox] { margin-right: 6px; vertical-align: middle; }
+  .row { display: flex; gap: 8px; margin-top: 6px; }
+  button { flex: 1; padding: 8px 12px; border-radius: 6px; border: 1px solid #3a3d46; background: #2a2e3a; color: #e6e6e6; cursor: pointer; font: inherit; }
+  button.primary { background: #2f6f3a; border-color: #2f6f3a; color: #fff; }
+  button:hover { filter: brightness(1.1); }
+  button:disabled { opacity: .5; cursor: default; }
+  #log { margin-top: 14px; font-size: 12px; color: #9aa; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <h1>llama-server — configuration</h1>
+  <div id="status" class="status">Chargement…</div>
+  <form id="form">
+    <label><span>Contexte (tokens)</span>
+      <select id="ctxSize"></select>
+    </label>
+    <label><span>Quantification du cache KV (K et V)</span>
+      <select id="kv"></select>
+    </label>
+    <label><input type="checkbox" id="vision"><span class="inline">Vision — charger le projecteur mmproj</span></label>
+    <label><span>Alias du modèle</span><input type="text" id="alias"></label>
+    <label><span>Arguments supplémentaires (séparés par des virgules)</span><input type="text" id="extraArgs"></label>
+    <div class="row">
+      <button type="submit" class="primary" id="apply">Appliquer et redémarrer</button>
+      <button type="button" id="restart">Redémarrer seulement</button>
+    </div>
+  </form>
+  <div id="log"></div>
+<script>
+(function () {
+  'use strict'
+  var CTX = [65536, 131072, 262144, 524288, 1048576]
+  var KV = ['q8_0', 'q6_K', 'q5_0', 'q4_0', 'q3_K', 'q2_K']
+  var BASE = '/dsh-llama-server-auto-start/api/'
+
+  function $(id) { return document.getElementById(id) }
+  function fmtCtx(n) {
+    if (n >= 1048576) return '1 M (1 048 576)'
+    if (n >= 1024) return (n / 1024) + ' k (' + n + ')'
+    return String(n)
+  }
+  function log(m) { $('log').textContent = m }
+
+  $('ctxSize').innerHTML = CTX.map(function (n) { return '<option value="' + n + '">' + fmtCtx(n) + '</option>' }).join('')
+  $('kv').innerHTML = KV.map(function (q) { return '<option value="' + q + '">' + q + '</option>' }).join('')
+
+  function api(path, opts) {
+    return fetch(BASE + path, opts || {}).then(function (r) {
+      return r.json().catch(function () { return {} }).then(function (j) {
+        return { ok: r.ok, status: r.status, data: j }
+      })
+    }).catch(function (e) {
+      return { ok: false, status: 0, data: { error: String(e && e.message || e) } }
+    })
+  }
+
+  function refresh() {
+    return api('state').then(function (r) {
+      var s = $('status')
+      if (r.ok && r.data.running) {
+        s.className = 'status ok'
+        s.textContent = 'Serveur en marche — ' + (r.data.model || r.data.config && r.data.config.alias || '') + (r.data.pid ? ' (pid ' + r.data.pid + ')' : '')
+      } else {
+        s.className = 'status err'
+        s.textContent = r.ok ? 'Serveur arrêté' : 'API inaccessible (' + (r.data.error || r.status) + ')'
+      }
+      if (r.ok && r.data.config) {
+        $('ctxSize').value = String(r.data.config.ctxSize)
+        $('kv').value = r.data.config.cacheTypeK || 'q4_0'
+        $('vision').checked = !!r.data.config.vision
+        $('alias').value = r.data.config.alias || ''
+        $('extraArgs').value = (r.data.config.extraArgs || []).join(', ')
+      }
+    })
+  }
+
+  function busy(on) {
+    $('apply').disabled = on
+    $('restart').disabled = on
+  }
+
+  $('form').addEventListener('submit', function (e) {
+    e.preventDefault()
+    busy(true)
+    log('Application de la configuration…')
+    var body = {
+      ctxSize: Number($('ctxSize').value),
+      cacheTypeK: $('kv').value,
+      cacheTypeV: $('kv').value,
+      vision: $('vision').checked,
+      alias: $('alias').value.trim(),
+      extraArgs: $('extraArgs').value.split(',').map(function (s) { return s.trim() }).filter(Boolean)
+    }
+    api('config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
+      log(r.ok ? 'OK — ' + (r.data.message || 'configuration appliquée') : 'ERREUR ' + r.status + ' — ' + (r.data.error || 'inconnue'))
+      busy(false)
+      setTimeout(refresh, 4000)
+    })
+  })
+
+  $('restart').addEventListener('click', function () {
+    busy(true)
+    log('Redémarrage…')
+    api('restart', { method: 'POST' }).then(function (r) {
+      log(r.ok ? 'OK — ' + (r.data.message || 'redémarré') : 'ERREUR ' + r.status + ' — ' + (r.data.error || 'inconnue'))
+      busy(false)
+      setTimeout(refresh, 4000)
+    })
+  })
+
+  refresh()
+})()
+</script>
+</body>
+</html>

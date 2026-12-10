@@ -1,0 +1,23 @@
+{
+  "name": "dsh-llama-server-auto-start",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Auto-start llama.cpp (llama-server) at DSH boot, detached and idempotent, with a config panel (context, KV cache quantization, vision) and server restart.",
+  "license": "MIT",
+  "main": "index.js",
+  "type": "commonjs",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./lib/client.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  }
+}
